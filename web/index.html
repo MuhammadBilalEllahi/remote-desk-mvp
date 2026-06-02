@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Remote Desk</title>
+  <link rel="stylesheet" href="/static/style.css?v=5" />
+</head>
+<body>
+  <header>
+    <div class="logo">
+      <span class="logo-icon">⬡</span>
+      <span class="logo-text">RemoteDesk</span>
+    </div>
+    <div class="header-ids" id="headerIds">
+      <span class="header-id-label">Your ID</span>
+      <code class="header-id-value" id="headerMyId">—</code>
+      <button type="button" class="btn btn--ghost btn--xs" id="headerCopyMyId" title="Copy your desk ID">Copy</button>
+    </div>
+    <div class="conn-status" id="connStatus">
+      <span class="dot dot--disconnected"></span>
+      <span id="connStatusText">Disconnected</span>
+    </div>
+  </header>
+
+  <main>
+    <aside id="sidebar">
+      <section class="id-hero" id="myIdHero">
+        <h2 class="id-hero-title">Your desk ID</h2>
+        <p class="id-hero-sub">Share this <strong>8-character</strong> code only. It is <em>not</em> the long Cloudflare tunnel UUID from <code>cloudflared</code> config.</p>
+        <div class="id-hero-row">
+          <code class="id-hero-code" id="myIdDisplay">—</code>
+          <button type="button" class="btn btn--secondary btn--sm" id="copyMyIdBtn">Copy ID</button>
+        </div>
+        <p class="id-hero-note" id="myIdNote">Run Remote Desk on this PC to get an ID</p>
+        <div class="set-my-id hidden" id="setMyIdBlock">
+          <p class="set-my-id-label">No ID set for this browser — pick your PC from online desks:</p>
+          <div class="set-my-id-btns" id="setMyIdBtns"></div>
+        </div>
+      </section>
+
+      <section class="online-ids-panel" id="onlineIdsPanel">
+        <div class="sidebar-header">
+          <h2>Online desk IDs</h2>
+          <button class="btn btn--ghost btn--sm" id="refreshBtn" title="Refresh">⟳</button>
+        </div>
+        <ul id="onlineIdsList" class="online-ids-list">
+          <li class="device-empty">Connecting…</li>
+        </ul>
+      </section>
+
+      <section class="connect-card">
+        <label class="connect-label" for="remoteIdInput">Connect by desk ID</label>
+        <div class="connect-row">
+          <input id="remoteIdInput" class="connect-input" type="text" placeholder="e.g. cadafee8" autocomplete="off" spellcheck="false" />
+          <button type="button" class="btn btn--primary" id="connectByIdBtn">Connect</button>
+        </div>
+        <p id="connectError" class="connect-error hidden"></p>
+      </section>
+    </aside>
+
+    <section id="viewerPanel">
+      <div id="idleState" class="panel-state">
+        <div class="idle-ids" id="idleIdsPanel">
+          <p class="idle-ids-title">Desk IDs right now</p>
+          <div id="idleIdsContent" class="idle-ids-content">Loading…</div>
+        </div>
+        <p class="idle-sub">Enter a remote ID on the left, or click <strong>Connect</strong> next to an online desk.</p>
+      </div>
+
+      <div id="waitingState" class="panel-state hidden">
+        <div class="spinner"></div>
+        <p id="waitingText">Waiting for them to click Allow on their PC…</p>
+        <p class="waiting-id" id="waitingTargetId"></p>
+      </div>
+
+      <div id="activeState" class="panel-state hidden">
+        <div class="viewer-toolbar">
+          <span id="sessionLabel">Remote session</span>
+          <div class="toolbar-right">
+            <span id="fpsDisplay" class="fps-badge">-- fps</span>
+            <button class="btn btn--danger btn--sm" id="disconnectBtn">Disconnect</button>
+          </div>
+        </div>
+        <div class="canvas-wrap" id="canvasWrap">
+          <canvas id="remoteCanvas" tabindex="0"></canvas>
+        </div>
+      </div>
+
+      <div id="messageState" class="panel-state hidden">
+        <div class="msg-icon" id="msgIcon">✕</div>
+        <p id="messageText">Session ended.</p>
+        <button class="btn btn--primary" id="msgBackBtn">← Back</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js?v=5"></script>
+</body>
+</html>

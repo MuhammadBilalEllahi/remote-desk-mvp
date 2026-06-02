@@ -1,0 +1,21 @@
+# Core server
+fastapi==0.111.0
+uvicorn[standard]==0.29.0
+starlette==0.37.2
+
+# WebSocket client (host agent)
+websockets==12.0
+
+# Screen capture (Windows, Linux/X11, macOS)
+mss==9.0.1
+
+# Image encoding
+Pillow==10.3.0
+
+# Input injection
+# macOS: also needs Accessibility permission in System Settings
+# Linux: may need: sudo apt install python3-xlib scrot xdotool
+pyautogui==0.9.54
+
+# Optional: better macOS input (uncomment if pyautogui is unreliable on macOS)
+# pynput==1.7.6
