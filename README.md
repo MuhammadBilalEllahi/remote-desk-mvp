@@ -19,26 +19,42 @@ Works on **Windows**, **Linux (X11)**, and **macOS**.
 
 ---
 
-## Use it like AnyDesk (3 steps)
+## Use it like AnyDesk
 
-| Step | Who | What |
-|------|-----|------|
-| **1** | You (tunnel PC, once) | `start.bat` — keeps `https://pg.bilalellahi.com` online |
-| **2** | **Everyone** (Windows, Ubuntu, Mac) | `RemoteDesk.bat` or `./RemoteDesk.sh` — shows **your desk ID** |
-| **3** | Person who wants to control | Enter the **other person's ID** → **Connect** → they click **Allow** |
+### For you (tunnel owner — one PC only)
 
-- **Your ID** = big code in the Remote Desk window (e.g. `cadafee8`). Copy and send it on chat.
-- **Control someone** = enter their ID in the window or browser → Connect.
-- **Not like opening a website only** — both sides must run **Remote Desk** so the PC is reachable.
-- **One direction at a time** — disconnect, then the other person can connect back.
+1. Run **`start.bat`** once (keeps `https://pg.bilalellahi.com` online).
+2. Run **`RemoteDesk.exe`** (or `RemoteDesk.bat` while developing).
 
-**Ubuntu friend (no tunnel, no server):**
-```bash
-git clone <repo> && cd remote-desk-mvp
-python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
-chmod +x RemoteDesk.sh && ./RemoteDesk.sh
+### For everyone else (Ubuntu, Mac, friends)
+
+**They do not clone GitHub or run terminal commands.**
+
+1. You send them **`RemoteDesk.exe`** (Windows) or **`RemoteDesk`** (Linux) from [GitHub Releases](https://github.com/YOUR_USER/remote-desk-mvp/releases) — or build it once (below) and share the file on chat/USB.
+2. They **double-click** the app → yellow **desk ID** appears.
+3. To control you: they enter **your ID** in the app → **Connect** → you click **Allow**.
+
+| Role | What they install | Commands? |
+|------|-------------------|-----------|
+| **You** | `start.bat` + `RemoteDesk.exe` | Only on your tunnel PC |
+| **Friend** | `RemoteDesk.exe` / Linux binary only | **None** — like AnyDesk |
+
+- Opening **only** the website does **not** put their PC online — they need the **app**.
+- **One direction at a time** — disconnect, then connect the other way.
+
+### Build the app once (you, developer)
+
+**Windows installer file for friends:**
+```bat
+packaging\build_windows.bat
 ```
-They share their ID; you enter it in your Remote Desk window.
+→ `dist\RemoteDesk.exe` — upload to GitHub Releases or send directly.
+
+**Automated builds:** push a tag `v1.0.0` — GitHub Actions builds Windows + Linux binaries (see `.github/workflows/release.yml`).
+
+---
+
+## Developer setup (optional — not for end users)
 
 ---
 

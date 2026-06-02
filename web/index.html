@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Remote Desk</title>
-  <link rel="stylesheet" href="/static/style.css?v=5" />
+  <link rel="stylesheet" href="/static/style.css?v=6" />
 </head>
 <body>
   <header>
@@ -49,6 +49,19 @@
         </ul>
       </section>
 
+      <section class="modes-card">
+        <h2 class="modes-title">Control modes</h2>
+        <label class="mode-option">
+          <input type="radio" name="controlMode" value="control" checked />
+          <span><strong>Control</strong> — mouse + keyboard (default)</span>
+        </label>
+        <label class="mode-option">
+          <input type="radio" name="controlMode" value="view" />
+          <span><strong>View only</strong> — watch, no input</span>
+        </label>
+        <p class="modes-hint">Both people: run <strong>RemoteDesk</strong> on each PC + use this site to connect. Swap by disconnecting, then the other connects to you.</p>
+      </section>
+
       <section class="connect-card">
         <label class="connect-label" for="remoteIdInput">Connect by desk ID</label>
         <div class="connect-row">
@@ -78,10 +91,12 @@
         <div class="viewer-toolbar">
           <span id="sessionLabel">Remote session</span>
           <div class="toolbar-right">
+            <span id="inputModeBadge" class="mode-badge">Control</span>
             <span id="fpsDisplay" class="fps-badge">-- fps</span>
             <button class="btn btn--danger btn--sm" id="disconnectBtn">Disconnect</button>
           </div>
         </div>
+        <p class="keyboard-hint" id="keyboardHint">Click the screen once, then type. Keyboard goes to the remote PC.</p>
         <div class="canvas-wrap" id="canvasWrap">
           <canvas id="remoteCanvas" tabindex="0"></canvas>
         </div>
@@ -95,6 +110,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=7"></script>
 </body>
 </html>

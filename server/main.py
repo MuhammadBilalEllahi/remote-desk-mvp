@@ -80,6 +80,14 @@ class DeviceRegistry:
         self.devices: dict = {}
 
     def register(self, device_id: str, info: dict, ws: WebSocket):
+        device_id = normalize_desk_id(device_id)
+        if len(device_id) < 4:
+            log.error(f"Rejected host register: invalid device_id {device_id!r}")
+            return
+        hello_id = normalize_desk_id(info.get("device_id", ""))
+        if len(hello_id) >= 4 and hello_id != device_id:
+            log.warning(f"Host path id {device_id} != hello id {hello_id}; using hello id")
+            device_id = hello_id
         display = (info.get("display_name") or "").strip()
         self.devices[device_id] = {
             "device_id": device_id,
@@ -110,8 +118,11 @@ class DeviceRegistry:
     def public_list(self) -> list:
         result = []
         for d in self.devices.values():
+            did = normalize_desk_id(d.get("device_id", ""))
+            if len(did) < 4:
+                continue
             result.append({
-                "device_id": d["device_id"],
+                "device_id": did,
                 "name": d["name"],
                 "platform": d["platform"],
                 "screen_width": d["screen_width"],
@@ -150,18 +161,15 @@ def resolve_device(raw: str) -> Tuple[Optional[dict], Optional[str]]:
         if len(matches) == 1:
             return matches[0], None
 
-    online = [d["device_id"] for d in registry.public_list()]
     if "-" in str(raw) and len(str(raw)) > 12:
         return None, (
             "That looks like a Cloudflare tunnel UUID, not a desk ID. "
             "Use the 8-character ID from the Remote Desk window (not cloudflared config)."
         )
-    if not online:
-        return None, (
-            f"Desk \"{needle}\" is not online. Nobody is connected — "
-            "the other person must run RemoteDesk on their PC."
-        )
-    return None, f"Desk \"{needle}\" is not online. Desks online right now: {', '.join(online)}"
+    return None, (
+        f"Desk \"{needle}\" is not online. "
+        "Run RemoteDesk on that PC and use the 8-character ID it prints."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -202,9 +210,13 @@ async def safe_send(ws: WebSocket, payload: dict) -> bool:
 # ---------------------------------------------------------------------------
 @app.websocket("/ws/host/{device_id}")
 async def host_ws(websocket: WebSocket, device_id: str):
-    await websocket.accept()
     device_id = normalize_desk_id(device_id)
+    if len(device_id) < 4:
+        await websocket.close(code=1008, reason="Invalid desk ID")
+        return
+    await websocket.accept()
     log.info(f"Host WS connected: {device_id}")
+    registered_id = device_id
 
     try:
         async for raw in websocket.iter_text():
@@ -217,20 +229,25 @@ async def host_ws(websocket: WebSocket, device_id: str):
             mtype = msg.get("type")
 
             if mtype == "host_hello":
-                hello_id = normalize_desk_id(msg.get("device_id", device_id))
-                if hello_id and hello_id != device_id:
-                    log.warning(f"Host hello id {hello_id} != path id {device_id}; using path id")
-                registry.register(device_id, msg, websocket)
-                await safe_send(websocket, {"type": "registered", "device_id": device_id})
-                log.info(f"Host online: {device_id} ({msg.get('platform')} / {msg.get('display_name') or msg.get('hostname')})")
+                hello_id = normalize_desk_id(msg.get("device_id", ""))
+                reg_id = hello_id if len(hello_id) >= 4 else device_id
+                registered_id = reg_id
+                registry.register(reg_id, msg, websocket)
+                if reg_id not in registry.devices:
+                    continue
+                await safe_send(websocket, {"type": "registered", "device_id": reg_id})
+                log.info(
+                    f"Host online: {reg_id} ({msg.get('platform')} / "
+                    f"{msg.get('display_name') or msg.get('hostname')})"
+                )
 
             elif mtype == "heartbeat":
-                registry.update_seen(device_id)
+                registry.update_seen(registered_id)
 
             elif mtype == "session_approved":
                 session_id = msg.get("session_id")
                 viewer_id = msg.get("viewer_id")
-                device = registry.get(device_id)
+                device = registry.get(registered_id)
                 if not device:
                     continue
                 viewer_ws = manager.get(viewer_id)
@@ -239,7 +256,7 @@ async def host_ws(websocket: WebSocket, device_id: str):
                     continue
                 device["active_session_id"] = session_id
                 device["approved_viewer_ws"] = viewer_ws
-                log.info(f"Session approved: {session_id[:8]} ({device_id} -> {viewer_id[:8]})")
+                log.info(f"Session approved: {session_id[:8]} ({registered_id} -> {viewer_id[:8]})")
                 await safe_send(viewer_ws, {
                     "type": "session_approved",
                     "session_id": session_id,
@@ -252,10 +269,10 @@ async def host_ws(websocket: WebSocket, device_id: str):
                 viewer_ws = manager.get(viewer_id)
                 if viewer_ws:
                     await safe_send(viewer_ws, {"type": "session_rejected"})
-                log.info(f"Session rejected by {device_id}")
+                log.info(f"Session rejected by {registered_id}")
 
             elif mtype == "frame":
-                device = registry.get(device_id)
+                device = registry.get(registered_id)
                 if not device:
                     continue
                 viewer_ws = device.get("approved_viewer_ws")
@@ -267,14 +284,14 @@ async def host_ws(websocket: WebSocket, device_id: str):
                         device["approved_viewer_ws"] = None
 
             elif mtype == "session_ended":
-                device = registry.get(device_id)
+                device = registry.get(registered_id)
                 if device:
                     viewer_ws = device.get("approved_viewer_ws")
                     if viewer_ws:
                         await safe_send(viewer_ws, {"type": "session_ended"})
                     device["active_session_id"] = None
                     device["approved_viewer_ws"] = None
-                log.info(f"Session ended by host {device_id}")
+                log.info(f"Session ended by host {registered_id}")
 
             else:
                 log.debug(f"Unknown msg type from host: {mtype}")
@@ -284,12 +301,12 @@ async def host_ws(websocket: WebSocket, device_id: str):
     except Exception as e:
         log.error(f"Host WS error ({device_id}): {e}")
     finally:
-        device = registry.get(device_id)
+        device = registry.get(registered_id)
         if device:
             viewer_ws = device.get("approved_viewer_ws")
             if viewer_ws:
                 await safe_send(viewer_ws, {"type": "session_ended"})
-        registry.remove(device_id)
+        registry.remove(registered_id)
 
 
 # ---------------------------------------------------------------------------
@@ -335,7 +352,11 @@ async def viewer_ws(websocket: WebSocket):
                     continue
                 session_id = str(uuid.uuid4())
                 current_device_id = target_device_id
-                log.info(f"Session request: viewer={viewer_id[:8]} -> host={target_device_id}")
+                mode = msg.get("control_mode", "control")
+                log.info(
+                    f"Session request: viewer={viewer_id[:8]} -> host={target_device_id} "
+                    f"mode={mode}"
+                )
                 host_ok = await safe_send(device["websocket"], {
                     "type": "session_request",
                     "session_id": session_id,

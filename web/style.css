@@ -188,6 +188,10 @@ aside#sidebar {
   display: block;
   margin-bottom: 6px;
 }
+.id-hero-note.id-warn,
+.id-hero-note .id-warn {
+  color: #ff6b6b;
+}
 .id-hero-note code {
   font-family: var(--mono);
   color: #ffeb3b;
@@ -286,6 +290,38 @@ aside#sidebar {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.modes-card {
+  margin: 0 12px 12px;
+  padding: 12px 14px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.modes-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--text-dim);
+  margin-bottom: 8px;
+}
+.mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text);
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+.mode-option input { margin-top: 2px; }
+.modes-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.45;
+  margin-top: 8px;
 }
 
 .connect-card {
@@ -603,6 +639,28 @@ section#viewerPanel {
   align-items: center;
   gap: 12px;
 }
+.keyboard-hint {
+  font-size: 12px;
+  color: var(--accent);
+  padding: 6px 12px;
+  background: var(--accent-dim);
+  border-bottom: 1px solid var(--border);
+}
+.keyboard-hint.hidden { display: none; }
+
+.mode-badge {
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+.mode-badge--view {
+  background: rgba(255, 200, 50, 0.15);
+  color: #ffc832;
+}
+
 .fps-badge {
   font-family: var(--mono);
   font-size: 11px;

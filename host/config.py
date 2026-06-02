@@ -13,4 +13,8 @@ CONFIG_FILE = "host/device_config.json"  # Where device_id is persisted
 DISPLAY_NAME = ""
 
 # Default relay (your cloudflared tunnel). Peers only need this — no separate server setup.
-DEFAULT_SERVER_URL = "w
+DEFAULT_SERVER_URL = "wss://pg.bilalellahi.com"
+VIEWER_URL = "https://pg.bilalellahi.com"
+
+# Open the control page in a browser when the desk comes online (AnyDesk-style).
+AUTO_OPEN_VIEWER = True

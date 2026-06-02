@@ -1,0 +1,64 @@
+# Build RemoteDesk installers on tagged releases (friends download — no git)
+name: Release builds
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install deps
+        run: |
+          python -m venv .venv
+          .venv\Scripts\pip install -r requirements.txt pyinstaller
+      - name: Build exe
+        run: .venv\Scripts\pyinstaller packaging\remotedesk.spec --noconfirm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RemoteDesk-Windows
+          path: dist/RemoteDesk.exe
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install system deps
+        run: sudo apt-get update && sudo apt-get install -y python3-tk scrot
+      - name: Install deps
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -r requirements.txt pyinstaller
+      - name: Build binary
+        run: .venv/bin/pyinstaller packaging/remotedesk.spec --noconfirm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RemoteDesk-Linux
+          path: dist/RemoteDesk
+
+  publish:
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/RemoteDesk-Windows/RemoteDesk.exe
+            artifacts/RemoteDesk-Linux/RemoteDesk
+          generate_release_notes: true

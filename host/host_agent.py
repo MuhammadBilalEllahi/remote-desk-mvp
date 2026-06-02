@@ -68,6 +68,7 @@ import websockets.exceptions
 # Load sibling config
 sys.path.insert(0, str(Path(__file__).parent))
 import config as cfg
+from paths import config_path as _config_path
 
 PLATFORM = platform.system()  # "Darwin" | "Windows" | "Linux"
 
@@ -92,7 +93,7 @@ def use_windows_selector_event_loop():
 # ---------------------------------------------------------------------------
 # Device ID persistence
 # ---------------------------------------------------------------------------
-CONFIG_PATH = Path(__file__).parent / "device_config.json"
+CONFIG_PATH = _config_path()
 
 
 def load_device_config() -> dict:
@@ -108,11 +109,13 @@ def save_device_config(data: dict) -> None:
     CONFIG_PATH.write_text(json.dumps(data, indent=2))
 
 
-def sanitize_desk_id(raw: str) -> str:
+def sanitize_desk_id(raw) -> str:
     """Desk IDs are exactly 8 characters. Tunnel UUIDs are not valid desk IDs."""
-    if not raw:
+    if raw is None:
         return ""
     s = str(raw).strip().lower().replace(" ", "")
+    if not s or s == "null" or s == "none":
+        return ""
     if "-" in s:
         s = s.split("-")[0]
     return s[:8]
@@ -125,7 +128,11 @@ def is_tunnel_uuid(raw: str) -> bool:
 
 def load_or_create_device_id() -> str:
     data = load_device_config()
-    stored = data.get("device_id", "")
+    stored = data.get("device_id")
+    if stored is not None and str(stored).strip():
+        stored = str(stored).strip()
+    else:
+        stored = ""
     if stored:
         clean = sanitize_desk_id(stored)
         if len(clean) < 4:
@@ -331,6 +338,8 @@ class HostUI:
         self._online_frame = None
         self._approval_callback = None
         self._browser_opened = False
+        self._headless = False
+        self._tk_ready = threading.Event()
 
     def setup_desk(self, device_id: str, display_name: str, viewer_base: str):
         self._device_id = device_id
@@ -341,8 +350,23 @@ class HostUI:
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
+    def _use_headless(self, reason: str):
+        self._headless = True
+        desk = sanitize_desk_id(self._device_id)
+        print(f"[UI] {reason}")
+        print(f"[UI] CONSOLE MODE — your desk ID: {desk}")
+        print(f"[UI] Share that ID. Approve connections by typing y or n in this terminal.")
+        self._tk_ready.set()
+
     def _run(self):
-        self._root = tk.Tk()
+        if PLATFORM == "Linux" and not os.environ.get("DISPLAY"):
+            self._use_headless("No DISPLAY (SSH/headless).")
+            return
+        try:
+            self._root = tk.Tk()
+        except Exception as e:
+            self._use_headless(f"Cannot open window ({e}).")
+            return
         self._root.title("Remote Desk")
         self._root.geometry("460x520")
         self._root.minsize(380, 320)
@@ -353,6 +377,7 @@ class HostUI:
             except Exception:
                 pass
         self._build_main_window()
+        self._tk_ready.set()
         self._process_queue()
         self._root.mainloop()
 
@@ -383,6 +408,13 @@ class HostUI:
         self._scroll_canvas.bind("<MouseWheel>", _on_mousewheel)
 
         pad = {"padx": 16, "pady": 4}
+        tk.Label(
+            body,
+            text="Like AnyDesk — install the app, share your ID, approve connections.",
+            font=("Helvetica", 10),
+            fg="#0a7a52",
+            wraplength=400,
+        ).pack(anchor="w", **pad)
         tk.Label(
             body,
             text="Your desk ID (8 characters — NOT the Cloudflare tunnel UUID)",
@@ -504,7 +536,9 @@ class HostUI:
                 return
             lines = []
             for d in desks:
-                did = sanitize_desk_id(d.get("device_id", "?"))
+                did = sanitize_desk_id(d.get("device_id", ""))
+                if len(did) < 4:
+                    continue
                 name = d.get("name", "")
                 plat = d.get("platform", "")
                 busy = " [busy]" if d.get("busy") else ""
@@ -522,7 +556,9 @@ class HostUI:
         self.set_status(f"Copied desk ID: {desk_id}")
 
     def _open_my_viewer(self):
-        webbrowser.open(f"{self._viewer_base}/?mine={self._device_id}")
+        did = sanitize_desk_id(self._device_id)
+        if len(did) >= 4:
+            webbrowser.open(f"{self._viewer_base}/?mine={did}")
 
     @staticmethod
     def _normalize_remote_id(raw: str) -> str:
@@ -548,7 +584,8 @@ class HostUI:
                 "(e.g. cadafee8), not the tunnel ID in cloudflared config.",
             )
             return
-        url = f"{self._viewer_base}/connect/{remote}?mine={self._device_id}"
+        mine = sanitize_desk_id(self._device_id)
+        url = f"{self._viewer_base}/connect/{remote}?mine={mine}"
         webbrowser.open(url)
 
     def set_status(self, text: str, color: str = "#333"):
@@ -573,7 +610,9 @@ class HostUI:
 
         def open_it():
             if getattr(cfg, "AUTO_OPEN_VIEWER", True):
-                webbrowser.open(f"{self._viewer_base}/?mine={self._device_id}")
+                did = sanitize_desk_id(self._device_id)
+                if len(did) >= 4:
+                    webbrowser.open(f"{self._viewer_base}/?mine={did}")
         self._enqueue(open_it)
 
     def _process_queue(self):
@@ -615,7 +654,26 @@ class HostUI:
         """Separate centered popup — always visible (not clipped by main window)."""
         self._approval_callback = callback
 
+        if self._headless:
+            def console_approve():
+                sid = (session_info.get("session_id") or "?")[:8]
+                desk = sanitize_desk_id(self._device_id)
+                print("")
+                print("=" * 50)
+                print(f"INCOMING CONNECTION to desk {desk} (session {sid})")
+                try:
+                    ans = input("Allow remote control? [y/N]: ").strip().lower()
+                except EOFError:
+                    ans = "n"
+                print("=" * 50)
+                callback(ans in ("y", "yes"))
+            threading.Thread(target=console_approve, daemon=True).start()
+            return
+
         def show():
+            if not self._root:
+                callback(False)
+                return
             sid = (session_info.get("session_id") or "?")[:8]
             desk = sanitize_desk_id(self._device_id)
 
@@ -826,7 +884,15 @@ class HostAgent:
 
     async def connect_and_run(self):
         self.ui.start()
-        await asyncio.sleep(0.5)  # let desk window appear
+        await asyncio.sleep(0.8)
+        if not self.ui._tk_ready.wait(timeout=3.0) and not self.ui._headless:
+            print("[HOST] UI slow to start — continuing anyway.")
+        desk = sanitize_desk_id(self.device_id)
+        if len(desk) < 4:
+            self.device_id = load_or_create_device_id()
+            desk = sanitize_desk_id(self.device_id)
+            print(f"[HOST] Regenerated desk ID: {desk}")
+        print(f"[HOST] >>> Share desk ID: {desk} <<<")
         ssl_ctx = self._build_ssl_context()
         fail_count = 0
         logged_traceback = False
@@ -886,9 +952,10 @@ class HostAgent:
             await asyncio.sleep(cfg.RECONNECT_DELAY)
 
     async def _send_hello(self):
+        desk_id = sanitize_desk_id(self.device_id)
         await self._send({
             "type": "host_hello",
-            "device_id": self.device_id,
+            "device_id": desk_id,
             "hostname": platform.node(),
             "display_name": self.display_name,
             "platform": self.platform_name,
@@ -931,8 +998,19 @@ class HostAgent:
         mtype = msg.get("type")
 
         if mtype == "registered":
-            print(f"[HOST] Registered as {msg.get('device_id')}")
-            print(f"[HOST] Your desk ID: {self.device_id}")
+            reg_id = sanitize_desk_id(msg.get("device_id", ""))
+            if len(reg_id) >= 4 and reg_id != self.device_id:
+                self.device_id = reg_id
+                data = load_device_config()
+                data["device_id"] = reg_id
+                save_device_config(data)
+                self.ui.setup_desk(
+                    self.device_id,
+                    self.display_name,
+                    self.ui._viewer_base,
+                )
+            print(f"[HOST] Registered as {reg_id or self.device_id}")
+            print(f"[HOST] Your desk ID: {sanitize_desk_id(self.device_id)}")
             self.ui.set_online()
             self.ui.maybe_open_viewer_once()
             if not self._poll_desks_task or self._poll_desks_task.done():
@@ -1063,4 +1141,25 @@ def main():
     parser.add_argument(
         "--name",
         default="",
-        help="Friendly
+        help="Friendly name shown in the viewer (e.g. 'Alice Ubuntu'). Saved to device_config.json.",
+    )
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not auto-open the control page in a browser",
+    )
+    args = parser.parse_args()
+
+    if args.no_browser:
+        cfg.AUTO_OPEN_VIEWER = False
+
+    use_windows_selector_event_loop()
+    agent = HostAgent(server_url=args.server, display_name=args.name)
+    try:
+        asyncio.run(agent.connect_and_run())
+    except KeyboardInterrupt:
+        print("\n[HOST] Stopped.")
+
+
+if __name__ == "__main__":
+    main()

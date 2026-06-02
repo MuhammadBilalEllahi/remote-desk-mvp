@@ -12,8 +12,10 @@ const state = {
   selectedDeviceId: null,
   myDeviceId: null,
   pendingRemoteId: null,
+  controlMode: "control", // control | view
   status: "disconnected",
   devices: [],
+  lastMouseMoveAt: 0,
   remoteWidth: 1920,
   remoteHeight: 1080,
   frameCount: 0,
@@ -31,7 +33,17 @@ function normalizeDeskId(id) {
 
 /** Always show 8-char desk ID in the UI (never the full tunnel UUID). */
 function displayDeskId(id) {
-  return normalizeDeskId(id) || "—";
+  const n = normalizeDeskId(id);
+  if (!n || n.length < 4) return "????";
+  return n;
+}
+
+function isValidDeskId(id) {
+  return normalizeDeskId(id).length >= 4;
+}
+
+function getValidDevices() {
+  return (state.devices || []).filter((d) => isValidDeskId(d.device_id));
 }
 
 function looksLikeTunnelUuid(id) {
@@ -44,14 +56,22 @@ function initFromUrl() {
   const fromUrl = params.get("mine") || params.get("device_id");
   const raw = fromUrl || localStorage.getItem(MY_DEVICE_KEY) || "";
   if (raw) {
-    if (looksLikeTunnelUuid(raw)) {
+    const lowered = String(raw).trim().toLowerCase();
+    if (lowered === "null" || lowered === "none" || lowered === "undefined") {
+      localStorage.removeItem(MY_DEVICE_KEY);
+      state.myDeviceId = null;
+    } else if (looksLikeTunnelUuid(raw)) {
       localStorage.removeItem(MY_DEVICE_KEY);
       state.myDeviceId = null;
       showTunnelUuidWarning();
     } else {
-      state.myDeviceId = normalizeDeskId(raw);
-      if (state.myDeviceId) {
+      const nid = normalizeDeskId(raw);
+      if (isValidDeskId(nid)) {
+        state.myDeviceId = nid;
         localStorage.setItem(MY_DEVICE_KEY, state.myDeviceId);
+      } else {
+        localStorage.removeItem(MY_DEVICE_KEY);
+        state.myDeviceId = null;
       }
     }
   }
@@ -79,9 +99,12 @@ function copyDeskId(id, btn) {
 }
 
 function setMyDeviceId(id) {
-  state.myDeviceId = normalizeDeskId(id);
+  const nid = normalizeDeskId(id);
+  state.myDeviceId = isValidDeskId(nid) ? nid : null;
   if (state.myDeviceId) {
     localStorage.setItem(MY_DEVICE_KEY, state.myDeviceId);
+  } else {
+    localStorage.removeItem(MY_DEVICE_KEY);
   }
   updateMyIdDisplay();
   renderDeviceList();
@@ -113,14 +136,21 @@ function updateMyIdDisplay() {
 
   const note = document.getElementById("myIdNote");
   const setBlock = document.getElementById("setMyIdBlock");
-  if (state.myDeviceId) {
-    if (note && !note.querySelector(".id-warn")) {
-      note.textContent = "Others enter this 8-character ID to control this computer.";
+  const valid = getValidDevices();
+  if (state.myDeviceId && isValidDeskId(state.myDeviceId)) {
+    const mineOnline = valid.some((d) => d.device_id === state.myDeviceId);
+    if (note) {
+      note.textContent = mineOnline
+        ? `Your desk ${state.myDeviceId} is online — others can connect to you.`
+        : `Desk ${state.myDeviceId} is NOT online — run RemoteDesk on this PC (browser alone is not enough).`;
+      note.classList.toggle("id-warn", !mineOnline);
     }
     if (setBlock) setBlock.classList.add("hidden");
   } else {
     if (note && !note.querySelector(".id-warn")) {
-      note.textContent = "Run Remote Desk on this PC, or pick your desk below.";
+      note.textContent = valid.length
+        ? "Pick “This is me” on your desk below, or run RemoteDesk and open the link it prints."
+        : "Run ./RemoteDesk.sh (Linux) or RemoteDesk.bat — then your ID appears here.";
     }
     renderSetMyIdPicker();
   }
@@ -130,13 +160,14 @@ function renderSetMyIdPicker() {
   const block = document.getElementById("setMyIdBlock");
   const btns = document.getElementById("setMyIdBtns");
   if (!block || !btns) return;
-  if (state.myDeviceId || !state.devices.length) {
+  const valid = getValidDevices();
+  if (state.myDeviceId || !valid.length) {
     block.classList.add("hidden");
     return;
   }
   block.classList.remove("hidden");
   btns.innerHTML = "";
-  state.devices.forEach((d) => {
+  valid.forEach((d) => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "btn btn--ghost btn--sm set-my-id-btn";
@@ -162,29 +193,23 @@ function tryAutoConnect() {
   if (!state.pendingRemoteId || state.status === "connected" || state.status === "waiting") return;
   if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
 
-  const id = state.pendingRemoteId;
-  const device = state.devices.find((d) => d.device_id === id);
-  if (!device) {
+  const id = normalizeDeskId(state.pendingRemoteId);
+  if (!isValidDeskId(id)) {
     if (looksLikeTunnelUuid(dom.remoteIdInput?.value || id)) {
       showConnectError(
         "That is a Cloudflare tunnel UUID, not a desk ID. " +
         "Use the 8-character code from the other person's Remote Desk window."
       );
-    } else {
-      const online = state.devices.map((d) => d.device_id).join(", ") || "none";
-      showConnectError(
-        `Desk "${id}" is not online. Online now: ${online}. ` +
-        "They must run RemoteDesk on their PC (browser alone is not enough)."
-      );
     }
     return;
   }
-  if (device.device_id === state.myDeviceId) {
+  if (id === state.myDeviceId) {
     showConnectError("That is your own desk ID.");
     state.pendingRemoteId = null;
     return;
   }
-  if (device.busy) {
+  const device = getValidDevices().find((d) => d.device_id === id);
+  if (device?.busy) {
     showConnectError(`Desk "${id}" is busy in another session.`);
     return;
   }
@@ -288,6 +313,7 @@ function handleMessage(msg) {
     case "device_list":
       state.devices = msg.devices || [];
       renderDeviceList();
+      updateMyIdDisplay();
       tryAutoConnect();
       break;
 
@@ -313,6 +339,9 @@ function handleMessage(msg) {
       state.remoteHeight = msg.screen_height || 1080;
       setStatus("connected");
       startFPSCounter();
+      enableInputCapture(true);
+      dom.remoteCanvas?.focus();
+      updateInputModeBadge();
       break;
 
     case "session_rejected":
@@ -320,6 +349,7 @@ function handleMessage(msg) {
       break;
 
     case "session_ended":
+      enableInputCapture(false);
       setStatus("ended");
       stopFPSCounter();
       break;
@@ -476,8 +506,9 @@ function renderOnlineIdsList() {
   const list = dom.onlineIdsList || $("deviceList");
   if (!list) return;
   list.innerHTML = "";
+  const valid = getValidDevices();
 
-  if (state.devices.length === 0) {
+  if (valid.length === 0) {
     list.innerHTML = `
       <li class="device-empty">
         <p>No desks online.</p>
@@ -486,7 +517,7 @@ function renderOnlineIdsList() {
     return;
   }
 
-  state.devices.forEach((device) => {
+  valid.forEach((device) => {
     list.appendChild(buildOnlineIdCard(device, device.device_id === state.myDeviceId));
   });
 }
@@ -494,14 +525,15 @@ function renderOnlineIdsList() {
 function renderIdleIdsPanel() {
   const box = dom.idleIdsContent;
   if (!box) return;
+  const valid = getValidDevices();
 
-  if (state.devices.length === 0) {
-    box.innerHTML = `<p class="idle-ids-empty">No desks online yet.</p>`;
+  if (valid.length === 0) {
+    box.innerHTML = `<p class="idle-ids-empty">No desks online — each PC must run RemoteDesk (not just this website).</p>`;
     return;
   }
 
   box.innerHTML = "";
-  state.devices.forEach((device) => {
+  valid.forEach((device) => {
     const isSelf = device.device_id === state.myDeviceId;
     const card = document.createElement("div");
     card.className = `idle-id-card${isSelf ? " idle-id-card--self" : ""}`;
@@ -577,8 +609,15 @@ function selectDevice(deviceId) {
 
 function connectToDevice(deviceId) {
   deviceId = normalizeDeskId(deviceId);
-  if (!deviceId) {
-    showConnectError("Enter a desk ID.");
+  if (!isValidDeskId(deviceId)) {
+    if (looksLikeTunnelUuid(deviceId) || looksLikeTunnelUuid(dom.remoteIdInput?.value)) {
+      showConnectError(
+        "That is a Cloudflare tunnel UUID, not a desk ID. " +
+        "Use the 8-character ID from Remote Desk on the other PC."
+      );
+    } else {
+      showConnectError("Enter a valid 8-character desk ID from the other person's Remote Desk window.");
+    }
     return;
   }
   if (deviceId === state.myDeviceId) {
@@ -593,27 +632,46 @@ function connectToDevice(deviceId) {
     showConnectError("Not connected to relay. On the tunnel PC, run start.bat first.");
     return;
   }
-  const device = state.devices.find((d) => d.device_id === deviceId);
-  if (!device) {
-    if (looksLikeTunnelUuid(deviceId)) {
-      showConnectError(
-        "That is a Cloudflare tunnel UUID, not a desk ID. " +
-        "Ask them for the 8-character ID in their Remote Desk window."
-      );
-    } else {
-      const online = state.devices.map((d) => d.device_id).join(", ") || "none";
-      showConnectError(`Desk "${deviceId}" is not online. Online now: ${online}.`);
-    }
-    return;
-  }
-  if (device.busy) {
+  const device = getValidDevices().find((d) => d.device_id === deviceId);
+  if (device?.busy) {
     showConnectError(`Desk "${deviceId}" is busy.`);
     return;
   }
   showConnectError("");
   state.selectedDeviceId = deviceId;
-  wsSend({ type: "session_request", device_id: deviceId });
+  state.controlMode = getControlMode();
+  wsSend({
+    type: "session_request",
+    device_id: deviceId,
+    control_mode: state.controlMode,
+  });
   setStatus("waiting");
+}
+
+function getControlMode() {
+  const el = document.querySelector('input[name="controlMode"]:checked');
+  return el?.value === "view" ? "view" : "control";
+}
+
+function updateInputModeBadge() {
+  const badge = document.getElementById("inputModeBadge");
+  const hint = document.getElementById("keyboardHint");
+  if (badge) {
+    badge.textContent = state.controlMode === "view" ? "View only" : "Control";
+    badge.className = `mode-badge mode-badge--${state.controlMode}`;
+  }
+  if (hint) {
+    hint.classList.toggle("hidden", state.controlMode === "view");
+  }
+}
+
+function canSendInput() {
+  return state.status === "connected" && state.controlMode === "control";
+}
+
+function sendInput(payload) {
+  if (!canSendInput()) return;
+  wsSend({ type: "input_event", ...payload });
 }
 
 function connectByIdFromInput() {
@@ -641,47 +699,53 @@ function buttonName(btn) {
 }
 
 // Mouse
+const MOUSE_MOVE_MIN_MS = 25;
+
 dom.remoteCanvas.addEventListener("mousemove", (e) => {
-  if (state.status !== "connected") return;
+  if (!canSendInput()) return;
+  const now = performance.now();
+  if (now - state.lastMouseMoveAt < MOUSE_MOVE_MIN_MS) return;
+  state.lastMouseMoveAt = now;
   const { x, y } = getNormalizedCoords(dom.remoteCanvas, e);
-  wsSend({ type: "input_event", event_type: "mouse_move", x, y });
+  sendInput({ event_type: "mouse_move", x, y });
 });
 
 dom.remoteCanvas.addEventListener("mousedown", (e) => {
   e.preventDefault();
-  if (state.status !== "connected") return;
+  if (!canSendInput()) return;
   dom.remoteCanvas.focus();
   const { x, y } = getNormalizedCoords(dom.remoteCanvas, e);
-  wsSend({ type: "input_event", event_type: "mouse_down", x, y, button: buttonName(e.button) });
+  sendInput({ event_type: "mouse_down", x, y, button: buttonName(e.button) });
 });
 
 dom.remoteCanvas.addEventListener("mouseup", (e) => {
-  if (state.status !== "connected") return;
+  if (!canSendInput()) return;
   const { x, y } = getNormalizedCoords(dom.remoteCanvas, e);
-  wsSend({ type: "input_event", event_type: "mouse_up", x, y, button: buttonName(e.button) });
+  sendInput({ event_type: "mouse_up", x, y, button: buttonName(e.button) });
 });
 
 dom.remoteCanvas.addEventListener("click", (e) => {
-  if (state.status !== "connected") return;
+  if (state.status === "connected") dom.remoteCanvas.focus();
+  if (!canSendInput()) return;
   const { x, y } = getNormalizedCoords(dom.remoteCanvas, e);
-  wsSend({ type: "input_event", event_type: "mouse_click", x, y, button: buttonName(e.button) });
+  sendInput({ event_type: "mouse_click", x, y, button: buttonName(e.button) });
 });
 
 dom.remoteCanvas.addEventListener("contextmenu", (e) => {
-  e.preventDefault(); // Send right-click to host, not browser menu
-  if (state.status !== "connected") return;
+  e.preventDefault();
+  if (!canSendInput()) return;
   const { x, y } = getNormalizedCoords(dom.remoteCanvas, e);
-  wsSend({ type: "input_event", event_type: "mouse_click", x, y, button: "right" });
+  sendInput({ event_type: "mouse_click", x, y, button: "right" });
 });
 
 dom.remoteCanvas.addEventListener("wheel", (e) => {
   e.preventDefault();
-  if (state.status !== "connected") return;
+  if (!canSendInput()) return;
   const { x, y } = getNormalizedCoords(dom.remoteCanvas, e);
-  wsSend({ type: "input_event", event_type: "scroll", x, y, dx: e.deltaX, dy: -e.deltaY });
+  sendInput({ event_type: "scroll", x, y, dx: e.deltaX, dy: -e.deltaY });
 }, { passive: false });
 
-// Keyboard - only when canvas is focused
+// Keyboard — special keys + printable text (letters were broken: mapKey returned null for a-z)
 const PYAUTOGUI_KEYS = {
   " ": "space", "Enter": "enter", "Escape": "esc", "Tab": "tab",
   "Backspace": "backspace", "Delete": "delete", "ArrowUp": "up",
@@ -693,34 +757,82 @@ const PYAUTOGUI_KEYS = {
   "F11": "f11", "F12": "f12",
 };
 
-function mapKey(key) {
-  return PYAUTOGUI_KEYS[key] || (key.length === 1 ? null : key.toLowerCase());
+function mapSpecialKey(key) {
+  if (PYAUTOGUI_KEYS[key]) return PYAUTOGUI_KEYS[key];
+  if (key.length > 1) return key.toLowerCase();
+  return null;
 }
 
-dom.remoteCanvas.addEventListener("keydown", (e) => {
-  if (state.status !== "connected") return;
-  e.preventDefault();
-  const key = mapKey(e.key);
-  if (key) {
-    wsSend({ type: "input_event", event_type: "key_down", key });
-  }
-});
+function isTypingTarget(el) {
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || el.isContentEditable;
+}
 
-dom.remoteCanvas.addEventListener("keyup", (e) => {
-  if (state.status !== "connected") return;
-  e.preventDefault();
-  const key = mapKey(e.key);
-  if (key) {
-    wsSend({ type: "input_event", event_type: "key_up", key });
-  }
-});
+function handleKeyDown(e) {
+  if (!canSendInput()) return;
+  if (isTypingTarget(e.target) && e.target !== dom.remoteCanvas) return;
 
-// For printable characters, send as text too (best effort)
-dom.remoteCanvas.addEventListener("keypress", (e) => {
-  if (state.status !== "connected") return;
-  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
-    // Already handled by keydown for most cases - skip double-send
+  if (e.key === "Dead" || e.key === "Process" || e.key === "Unidentified") return;
+
+  e.preventDefault();
+  e.stopPropagation();
+
+  const special = mapSpecialKey(e.key);
+  const mod = e.ctrlKey || e.metaKey || e.altKey;
+
+  if (mod) {
+    const keys = [];
+    if (e.ctrlKey || e.metaKey) keys.push("ctrl");
+    if (e.shiftKey) keys.push("shift");
+    if (e.altKey) keys.push("alt");
+    if (e.key.length === 1) {
+      keys.push(e.key.toLowerCase());
+      sendInput({ event_type: "hotkey", keys });
+      return;
+    }
+    if (special) {
+      sendInput({ event_type: "key_down", key: special });
+      return;
+    }
   }
+
+  if (special) {
+    sendInput({ event_type: "key_down", key: special });
+    return;
+  }
+
+  if (e.key.length === 1) {
+    sendInput({ event_type: "text", text: e.key });
+  }
+}
+
+function handleKeyUp(e) {
+  if (!canSendInput()) return;
+  if (isTypingTarget(e.target) && e.target !== dom.remoteCanvas) return;
+
+  const special = mapSpecialKey(e.key);
+  if (special) {
+    e.preventDefault();
+    sendInput({ event_type: "key_up", key: special });
+  }
+}
+
+function enableInputCapture(on) {
+  if (on) {
+    document.addEventListener("keydown", handleKeyDown, true);
+    document.addEventListener("keyup", handleKeyUp, true);
+  } else {
+    document.removeEventListener("keydown", handleKeyDown, true);
+    document.removeEventListener("keyup", handleKeyUp, true);
+  }
+}
+
+document.querySelectorAll('input[name="controlMode"]').forEach((radio) => {
+  radio.addEventListener("change", () => {
+    state.controlMode = getControlMode();
+    updateInputModeBadge();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -729,6 +841,7 @@ dom.remoteCanvas.addEventListener("keypress", (e) => {
 dom.disconnectBtn.addEventListener("click", () => {
   wsSend({ type: "stop_session" });
   stopFPSCounter();
+  enableInputCapture(false);
   setStatus("ended");
   state.sessionId = null;
 });
@@ -747,6 +860,7 @@ dom.headerCopyMyId?.addEventListener("click", () => copyDeskId(state.myDeviceId,
 dom.msgBackBtn.addEventListener("click", () => {
   state.sessionId = null;
   state.selectedDeviceId = null;
+  enableInputCapture(false);
   setStatus("connected-idle");
   renderDeviceList();
 });
